@@ -1,0 +1,592 @@
+// ============================================
+// SmartThink Database Schema
+// Supabase PostgreSQL via Prisma
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================
+// AUTH & USERS
+// ============================================
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  passwordHash  String
+  firstName     String
+  lastName      String
+  phone         String?
+  avatarUrl     String?
+  role          UserRole @default(STUDENT)
+  regionCode    String   @default("GH")
+  isVerified    Boolean  @default(false)
+  emailVerifiedAt DateTime?
+  twoFactorEnabled Boolean @default(false)
+  twoFactorMethod  TwoFactorMethod?
+  twoFactorSecret  String?
+  whatsappOptIn Boolean  @default(false)
+
+  // Relations
+  region          Region?           @relation(fields: [regionCode], references: [code])
+  enrollments     Enrollment[]
+  payments        Payment[]
+  certificates    Certificate[]
+  instructorOf    Course[]          @relation("CourseInstructor")
+  reviewedCourses Course[]          @relation("CourseReviewer")
+  whatsappSession WhatsAppSession[]
+  recommendations AIRecommendation[]
+  refreshTokens   RefreshToken[]
+  emailVerifications EmailVerificationToken[]
+  twoFactorCodes  TwoFactorCode[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs       AuditLog[]
+  createdEvents   Event[]          @relation("EventCreator")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([regionCode])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([token])
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+model TwoFactorCode {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("two_factor_codes")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([actorId])
+  @@index([entity])
+  @@map("audit_logs")
+}
+
+enum UserRole {
+  STUDENT
+  INSTRUCTOR
+  CONTENT_MANAGER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum TwoFactorMethod {
+  EMAIL
+  TOTP
+}
+
+// ============================================
+// REGIONS
+// ============================================
+
+model Region {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  name            String
+  currency        String
+  currencySymbol  String
+  timezone        String
+  locale          String
+  paymentProvider String[] // Array of supported providers
+  phonePrefix     String
+  isActive        Boolean  @default(true)
+
+  // Relations
+  users    User[]
+  courses  CourseRegion[]
+  cmsPages CMSPage[]
+  events   Event[] @relation("RegionEvents")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("regions")
+}
+
+// ============================================
+// COURSES & LEARNING (on-demand: videos, media, self-paced)
+// Live real-time training = Event + LiveSession (Zoom).
+// ============================================
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  iconUrl     String?
+  order       Int      @default(0)
+  courses     Course[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("categories")
+}
+
+model Course {
+  id               String       @id @default(cuid())
+  title            String
+  slug             String       @unique
+  description      String
+  shortDescription String?
+  thumbnailUrl     String?
+  status           CourseStatus @default(DRAFT)
+  reviewStatus     CourseReviewStatus @default(PENDING)
+  level            CourseLevel  @default(BEGINNER)
+  prerequisites    String[]
+  tags             String[]
+  totalDuration    Int          @default(0) // in minutes
+  totalLessons     Int          @default(0)
+  enrollmentCount  Int          @default(0)
+  averageRating    Float        @default(0)
+
+  // Relations
+  instructorId String
+  instructor   User         @relation("CourseInstructor", fields: [instructorId], references: [id])
+  reviewedById String?
+  reviewedBy   User?        @relation("CourseReviewer", fields: [reviewedById], references: [id])
+  reviewedAt   DateTime?
+  categoryId   String?
+  category     Category?    @relation(fields: [categoryId], references: [id])
+  modules      Module[]
+  enrollments  Enrollment[]
+  assessments  Assessment[]
+  certificates Certificate[]
+  regions      CourseRegion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([slug])
+  @@index([status])
+  @@index([instructorId])
+  @@index([reviewStatus])
+  @@map("courses")
+}
+
+// Join table for course-region pricing
+model CourseRegion {
+  id                 String @id @default(cuid())
+  courseId            String
+  regionCode         String
+  price              Float
+  currency           String
+  originalPrice      Float?
+  discountPercentage Float?
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  region Region @relation(fields: [regionCode], references: [code])
+
+  @@unique([courseId, regionCode])
+  @@map("course_regions")
+}
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CourseReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CourseLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+model Module {
+  id          String  @id @default(cuid())
+  title       String
+  description String?
+  order       Int     @default(0)
+
+  courseId String
+  course  Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons Lesson[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([courseId])
+  @@map("modules")
+}
+
+// On-demand lesson content: pre-recorded video, text, media. Not live — live = Event + LiveSession (Zoom).
+model Lesson {
+  id        String     @id @default(cuid())
+  title     String
+  content   String?    // Rich text / markdown
+  videoUrl  String?    // Primary video (e.g. Supabase Storage or external)
+  videoProvider VideoProvider @default(NONE)
+  videoAssetId  String?
+  videoPlaybackId String?
+  thumbnailUrl String? // Optional thumbnail for video/lesson
+  mediaUrls Json?      // Optional extra media: [{ "type": "video"|"pdf"|"file", "url": "...", "label": "..." }]
+  duration  Int        @default(0) // in minutes
+  order     Int        @default(0)
+  type      LessonType @default(TEXT)
+
+  moduleId String
+  module   Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([moduleId])
+  @@map("lessons")
+}
+
+enum LessonType {
+  VIDEO
+  TEXT
+  QUIZ
+  LAB
+  ASSIGNMENT
+}
+
+enum VideoProvider {
+  NONE
+  MUX
+  EXTERNAL
+}
+
+// ============================================
+// ENROLLMENT & PROGRESS
+// ============================================
+
+model Enrollment {
+  id              String           @id @default(cuid())
+  userId          String
+  courseId         String
+  status          EnrollmentStatus @default(ACTIVE)
+  progress        Float            @default(0) // 0-100
+  currentLessonId String?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+  @@map("enrollments")
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  PAUSED
+  CANCELLED
+}
+
+// ============================================
+// ASSESSMENTS & CERTIFICATES
+// ============================================
+
+model Assessment {
+  id             String         @id @default(cuid())
+  title          String
+  type           AssessmentType @default(QUIZ)
+  passingScore   Float          @default(70)
+  totalQuestions  Int            @default(0)
+  timeLimit      Int?           // in minutes
+  courseId        String
+  course         Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([courseId])
+  @@map("assessments")
+}
+
+enum AssessmentType {
+  QUIZ
+  EXAM
+  PROJECT
+  PRACTICAL
+}
+
+model Certificate {
+  id               String @id @default(cuid())
+  userId           String
+  courseId          String
+  verificationHash String @unique
+  qrCodeUrl        String?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  issuedAt DateTime @default(now())
+
+  @@unique([userId, courseId])
+  @@index([verificationHash])
+  @@map("certificates")
+}
+
+// ============================================
+// PAYMENTS
+// ============================================
+
+model Payment {
+  id              String        @id @default(cuid())
+  userId          String
+  courseId         String?
+  amount          Float
+  currency        String
+  provider        PaymentProvider
+  status          PaymentStatus @default(PENDING)
+  providerRef     String?       // Stripe/Paystack reference
+  metadata        Json?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([providerRef])
+  @@map("payments")
+}
+
+enum PaymentProvider {
+  STRIPE
+  PAYSTACK
+  MOBILE_MONEY
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+// ============================================
+// WHATSAPP
+// ============================================
+
+model WhatsAppSession {
+  id          String               @id @default(cuid())
+  userId      String?
+  phone       String
+  lastMessage String?
+  context     Json?
+  status      WhatsAppSessionStatus @default(ACTIVE)
+
+  user User? @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([phone])
+  @@map("whatsapp_sessions")
+}
+
+enum WhatsAppSessionStatus {
+  ACTIVE
+  CLOSED
+  PENDING
+}
+
+// ============================================
+// AI
+// ============================================
+
+model AIRecommendation {
+  id      String @id @default(cuid())
+  userId  String
+  type    String
+  payload Json
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("ai_recommendations")
+}
+
+// ============================================
+// CMS
+// ============================================
+
+model CMSPage {
+  id          String        @id @default(cuid())
+  slug        String
+  title       String
+  regionCode  String?
+  content     Json
+  status      CMSPageStatus @default(DRAFT)
+  publishedAt DateTime?
+
+  region Region? @relation(fields: [regionCode], references: [code])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([slug, regionCode])
+  @@index([slug])
+  @@map("cms_pages")
+}
+
+enum CMSPageStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+// ============================================
+// EVENTS & LIVE SESSIONS (Zoom-ready)
+// ============================================
+
+model Event {
+  id          String      @id @default(cuid())
+  title       String
+  description String?
+  type        EventType   @default(CLASS)
+  status      EventStatus @default(DRAFT)
+  timezone    String      @default("Africa/Accra")
+  startsAt    DateTime?
+  endsAt      DateTime?
+  regionCode  String?
+  createdById String?
+
+  region    Region? @relation("RegionEvents", fields: [regionCode], references: [code])
+  createdBy User?   @relation("EventCreator", fields: [createdById], references: [id])
+  sessions  LiveSession[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([regionCode])
+  @@map("events")
+}
+
+model LiveSession {
+  id             String            @id @default(cuid())
+  eventId        String
+  provider       LiveProvider      @default(ZOOM)
+  status         LiveSessionStatus @default(SCHEDULED)
+  meetingId      String?
+  joinUrl        String?
+  startUrl       String?
+  hostEmail      String?
+  passcode       String?
+  scheduledStart DateTime?
+  scheduledEnd   DateTime?
+  metadata       Json?
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([provider])
+  @@index([status])
+  @@map("live_sessions")
+}
+
+enum EventType {
+  WEBINAR
+  WORKSHOP
+  CLASS
+  MEETUP
+}
+
+enum EventStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum LiveProvider {
+  ZOOM
+  TEAMS
+  GOOGLE_MEET
+}
+
+enum LiveSessionStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+  CANCELLED
+}
