@@ -2,19 +2,24 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { Logger } from 'nestjs-pino';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const logger = app.get(Logger);
 
   // Global prefix
   app.setGlobalPrefix('api/v1');
+
+  // Use pino logger
+  app.useLogger(logger);
 
   // CORS — allow web and future Flutter app
   app.enableCors({
     origin: process.env.CORS_ORIGINS?.split(',') ?? ['http://localhost:3000'],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-region'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-region', 'x-request-id'],
   });
 
   // Global validation pipe
@@ -91,8 +96,8 @@ async function bootstrap() {
   const port = process.env.API_PORT ?? 4000;
   await app.listen(port);
 
-  console.log(`🚀 SmartThink API running on http://localhost:${port}`);
-  console.log(`📚 Swagger docs at http://localhost:${port}/docs`);
+  logger.log(`🚀 SmartThink API running on http://localhost:${port}`);
+  logger.log(`📚 Swagger docs at http://localhost:${port}/docs`);
 }
 
 bootstrap();
